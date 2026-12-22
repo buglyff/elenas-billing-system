@@ -135,7 +135,7 @@
         .col-room { width: 6.5%; min-width: 70px; max-width: 85px; }
         .col-name { width: 16%; min-width: 160px; }
         .col-billto { width: 16%; min-width: 160px; }
-        .col-rent { width: 5.5%; min-width: 60px; max-width: 75px; }
+        .col-rent { width: 6.5%; min-width: 90px; max-width: 105px; }
         .col-elec-prev { width: 4.5%; min-width: 55px; max-width: 65px; }
         .col-elec-curr { width: 4.5%; min-width: 55px; max-width: 65px; }
         .col-elec-rate { width: 4.5%; min-width: 55px; max-width: 65px; }
@@ -1206,7 +1206,7 @@
                 _rent: t._rent || t.rent || DEFAULT_RENT,
                 _billTo: t._billTo || t.billTo || '',
                 _waterFixed: t._waterFixed ?? null,
-                _rentPaid: !!t._rentPaid
+                _rentNote: t._rentNote ?? (t._rentPaid ? 'paid' : '')
             }));
             renderTenants(); renderHistory();
         }
@@ -1275,7 +1275,7 @@
                     waterCurr: existing.waterReadingMissing ? null : (existing.waterCurr ?? 0),
                     waterRate: existing.waterRate || tenant.waterRate || DEFAULT_WATER_RATE,
                     waterFixed: existing.waterFixedOverride ?? null,
-                    rentPaid: !!existing.rentPaid
+                    rentNote: existing.rentNote ?? (existing.rentPaid ? 'paid' : '')
                 };
             }
             // New month: previous = last billed current reading; current = blank; rent, rates, room carry forward too
@@ -1291,7 +1291,7 @@
                 waterCurr: null,
                 waterRate: (last && last.waterRate) || tenant.waterRate || DEFAULT_WATER_RATE,
                 waterFixed: null,  // discounts apply to one month only
-                rentPaid: false
+                rentNote: ''
             };
         }
         // Unsaved edits are remembered per month, so switching months never loses typed readings.
@@ -1307,7 +1307,7 @@
         function applyState(t, s) {
             t._room = s.room; t._billTo = s.billTo; t._rent = s.rent;
             t._elecPrev = s.elecPrev; t._elecCurr = s.elecCurr; t._elecRate = s.elecRate;
-            t._waterPrev = s.waterPrev; t._waterCurr = s.waterCurr; t._waterRate = s.waterRate; t._waterFixed = s.waterFixed; t._rentPaid = s.rentPaid;
+            t._waterPrev = s.waterPrev; t._waterCurr = s.waterCurr; t._waterRate = s.waterRate; t._waterFixed = s.waterFixed; t._rentNote = s.rentNote;
         }
         function loadMonthForAll(monthKey, silent) {
             const [y,m] = monthKey.split('-').map(Number);
@@ -1337,7 +1337,7 @@
             const waterResult = getWaterBreakdown(waterUnits, waterRate, waterFixed);
             const waterCost = waterResult.total;
             return {
-                room: t._room || t.room || '', billTo: t._billTo || '', rent, rentPaid: !!t._rentPaid,
+                room: t._room || t.room || '', billTo: t._billTo || '', rent, rentNote: t._rentNote || '',
                 elecPrev, elecCurr, elecBlank, elecNeg: !elecBlank && elecCurr < elecPrev, elecRate, elecUnits, elecCost,
                 waterPrev, waterCurr, waterBlank, waterNeg: !waterBlank && waterCurr < waterPrev, waterRate, waterUnits, waterResult, waterCost, waterFixed, waterFixedOverride,
                 utilities: elecCost + waterCost, total: rent + elecCost + waterCost
@@ -1382,7 +1382,11 @@
                 <td class="col-name tenant-name-cell"><input type="text" value="${escHtml(t.name)}" data-field="name" data-id="${id}" placeholder="Tenant Name" /></td>
                 <td class="col-billto"><input type="text" value="${escHtml(v.billTo)}" data-field="billTo" data-id="${id}" placeholder="Company or Family Name" /></td>
                 <td class="col-rent"><input type="number" step="0.01" value="${v.rent}" data-field="rent" data-id="${id}" />
-                    <label class="usage-note" style="cursor:pointer;" title="Prints Already Paid beside the rent on this month's statement"><input type="checkbox" data-field="rentPaid" data-id="${id}" ${v.rentPaid ? 'checked' : ''} /> Already Paid</label></td>
+                    <select data-field="rentNote" data-id="${id}" aria-label="Rent note on statement" title="Printed beside the rent on this month's statement" style="width:100%;font-size:0.65rem;margin-top:3px;">
+                        <option value="">No note</option>
+                        <option value="paid" ${v.rentNote === 'paid' ? 'selected' : ''}>Already Paid</option>
+                        <option value="deposit" ${v.rentNote === 'deposit' ? 'selected' : ''}>Deposit</option>
+                    </select></td>
                 <td class="col-elec-prev">
                     <div class="input-group-small">
                         <input type="number" step="1" value="${v.elecPrev}" data-field="elecPrev" data-id="${id}" placeholder="kWh" />
@@ -1510,7 +1514,7 @@
         }
 
         // ---------- Edit a field ----------
-        const FIELD_MAP = { room: '_room', name: 'name', billTo: '_billTo', rent: '_rent', elecPrev: '_elecPrev', elecCurr: '_elecCurr', elecRate: '_elecRate', waterPrev: '_waterPrev', waterCurr: '_waterCurr', waterRate: '_waterRate', waterFixed: '_waterFixed', rentPaid: '_rentPaid' };
+        const FIELD_MAP = { room: '_room', name: 'name', billTo: '_billTo', rent: '_rent', elecPrev: '_elecPrev', elecCurr: '_elecCurr', elecRate: '_elecRate', waterPrev: '_waterPrev', waterCurr: '_waterCurr', waterRate: '_waterRate', waterFixed: '_waterFixed', rentNote: '_rentNote' };
         const NUM_FIELDS = ['rent', 'elecPrev', 'elecCurr', 'elecRate', 'waterPrev', 'waterCurr', 'waterRate', 'waterFixed'];
         const BLANKABLE_FIELDS = ['elecCurr', 'waterCurr', 'waterFixed'];
 
@@ -1607,7 +1611,7 @@
                 monthKey,
                 monthDisplay: formatMonthDisplay(y,m),
                 rent,
-                rentPaid: rv.rentPaid,
+                rentNote: rv.rentNote,
                 elecPrev,
                 elecCurr,
                 elecRate,
@@ -1786,7 +1790,7 @@
                         ${showRent ? `
                         <tr class="rent-total-row">
                             <td style="font-size:1rem;color:#101a2e;"><strong>💰 RENT</strong> <span style="font-size:inherit;font-weight:500;color:#000;">— ${formatRentMonths(bill)}</span><br><span class="text-muted" style="font-size:0.65rem;">Due: ${bill.rentDueDate} (grace until ${bill.rentGracePeriodEnd})</span></td>
-                            <td style="text-align:right;font-size:1rem;color:#101a2e;">${bill.rentPaid ? '<span style="display:inline-block;margin-right:8px;padding:1px 8px;border:1.5px solid #1b7f4b;border-radius:10px;color:#1b7f4b;font-size:0.7rem;font-weight:700;white-space:nowrap;">Already Paid</span>' : ''}<strong>${formatCurrency(bill.rent)}</strong></td>
+                            <td style="text-align:right;font-size:1rem;color:#101a2e;white-space:nowrap;">${bill.rentNote ? '<span style="display:inline-block;margin-right:8px;padding:1px 8px;border:1.5px solid #1b7f4b;border-radius:10px;color:#1b7f4b;font-size:0.7rem;font-weight:700;white-space:nowrap;">' + (bill.rentNote === 'deposit' ? 'Deducted from Security Deposit' : 'Already Paid') + '</span>' : ''}<strong>${formatCurrency(bill.rent)}</strong></td>
                         </tr>
                         ` : ''}
                         ${showUtilities ? `
@@ -2778,12 +2782,12 @@
         // Table editing: one set of delegated listeners (rows are updated in place, so focus is never lost)
         tenantsBody.addEventListener('input', function(e) {
             const el = e.target.closest('[data-field]');
-            if (el) updateTenantField(el.dataset.id, el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
+            if (el) updateTenantField(el.dataset.id, el.dataset.field, el.value);
         });
         tenantsBody.addEventListener('change', function(e) {
             const el = e.target.closest('[data-field]');
             if (!el) return;
-            updateTenantField(el.dataset.id, el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
+            updateTenantField(el.dataset.id, el.dataset.field, el.value);
             if (['name', 'room'].includes(el.dataset.field)) refreshAdvanceRows();
         });
         tenantsBody.addEventListener('focusin', function(e) {
