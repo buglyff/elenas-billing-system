@@ -169,7 +169,8 @@
         td input[data-field="elecRate"],
         td input[data-field="waterPrev"],
         td input[data-field="waterCurr"],
-        td input[data-field="waterRate"] {
+        td input[data-field="waterRate"],
+        td input[data-field="waterFixed"] {
             min-width: 42px;
             padding: 0.25rem 0.2rem;
             font-size: 0.7rem;
@@ -669,7 +670,7 @@
                     <th class="col-elec-cost">Elec<br>Cost</th>
                     <th class="col-water-prev">Water<br>Prev</th>
                     <th class="col-water-curr">Water<br>Curr</th>
-                    <th class="col-water-rate">Water<br>Rate</th>
+                    <th class="col-water-rate">Water<br>Rate / Fixed</th>
                     <th class="col-water-cost">Water<br>Cost</th>
                     <th class="col-total">Total (₱)</th>
                     <th class="col-actions">Actions</th>
@@ -678,7 +679,7 @@
                 <tfoot id="summaryFooter" style="display: none;"><tr class="summary-row"><td colspan="14" style="text-align:right; font-weight:700;">GRAND TOTAL</td><td id="grandTotal" style="font-weight:800; color:#101a2e; text-align:right; padding-right:8px;">₱0.00</td><td></td></tr></tfoot>
             </table>
         </div>
-        <div class="callout"><i class="fas fa-info-circle"></i> <strong>Water Billing:</strong> First 10 m³ = <span id="waterMinDisplay">₱300.00</span> minimum, excess charged at rate<br><i class="fas fa-redo"></i> <strong>New month:</strong> after you generate &amp; save a month, the next month opens with each <em>Curr</em> reading moved to <em>Prev</em>, the new <em>Curr</em> boxes empty, and rent / rates / room carried forward. Press <strong>Enter</strong> in a reading box to jump to the same box on the next row.</div>
+        <div class="callout"><i class="fas fa-info-circle"></i> <strong>Water Billing:</strong> First 10 m³ = <span id="waterMinDisplay">₱300.00</span> minimum, excess charged at rate<br><i class="fas fa-percent"></i> <strong>Discount:</strong> type a lower amount in a tenant's <em>Fixed &#8369;</em> box (under Water Rate) for this month only. Leave it blank for the normal charge.<br><i class="fas fa-redo"></i> <strong>New month:</strong> after you generate &amp; save a month, the next month opens with each <em>Curr</em> reading moved to <em>Prev</em>, the new <em>Curr</em> boxes empty, and rent / rates / room carried forward. Press <strong>Enter</strong> in a reading box to jump to the same box on the next row.</div>
     </div>
 
     <!-- Acknowledgement Receipts -->
@@ -1105,10 +1106,10 @@
         }
         function generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2,5); }
         function calculateWaterCost(units, rate) { if (units <= WATER_FREE_UNITS) return WATER_MINIMUM_CHARGE; return WATER_MINIMUM_CHARGE + ((units - WATER_FREE_UNITS) * rate); }
-        function getWaterBreakdown(units, rate) {
-            if (units <= WATER_FREE_UNITS) return { total: WATER_MINIMUM_CHARGE, breakdown: `${formatCurrency(WATER_MINIMUM_CHARGE)} minimum (${units} m³ used)`, excessUnits: 0, minimumApplied: true };
+        function getWaterBreakdown(units, rate, fixed = WATER_MINIMUM_CHARGE) {
+            if (units <= WATER_FREE_UNITS) return { total: fixed, breakdown: `${formatCurrency(fixed)} minimum (${units} m³ used)`, excessUnits: 0, minimumApplied: true };
             const excessUnits = units - WATER_FREE_UNITS; const excessCost = excessUnits * rate;
-            return { total: WATER_MINIMUM_CHARGE + excessCost, breakdown: `${formatCurrency(WATER_MINIMUM_CHARGE)} + (${excessUnits} m³ × ₱${rate}) = ${formatCurrency(WATER_MINIMUM_CHARGE + excessCost)}`, excessUnits, minimumApplied: false };
+            return { total: fixed + excessCost, breakdown: `${formatCurrency(fixed)} + (${excessUnits} m³ × ₱${rate}) = ${formatCurrency(fixed + excessCost)}`, excessUnits, minimumApplied: false };
         }
         
         // Round up electric cost to whole number
@@ -1203,7 +1204,9 @@
                 _waterCurr: t._waterCurr !== undefined ? t._waterCurr : null,
                 _waterRate: t._waterRate || t.waterRate || DEFAULT_WATER_RATE,
                 _rent: t._rent || t.rent || DEFAULT_RENT,
-                _billTo: t._billTo || t.billTo || ''
+                _billTo: t._billTo || t.billTo || '',
+                _waterFixed: t._waterFixed ?? null,
+                _rentPaid: !!t._rentPaid
             }));
             renderTenants(); renderHistory();
         }
@@ -1270,7 +1273,9 @@
                     elecRate: existing.elecRate || tenant.elecRate || DEFAULT_ELEC_RATE,
                     waterPrev: existing.waterPrev || 0,
                     waterCurr: existing.waterReadingMissing ? null : (existing.waterCurr ?? 0),
-                    waterRate: existing.waterRate || tenant.waterRate || DEFAULT_WATER_RATE
+                    waterRate: existing.waterRate || tenant.waterRate || DEFAULT_WATER_RATE,
+                    waterFixed: existing.waterFixedOverride ?? null,
+                    rentPaid: !!existing.rentPaid
                 };
             }
             // New month: previous = last billed current reading; current = blank; rent, rates, room carry forward too
@@ -1284,7 +1289,9 @@
                 elecRate: (last && last.elecRate) || tenant.elecRate || DEFAULT_ELEC_RATE,
                 waterPrev: last ? carryReading(last.waterCurr, last.waterPrev) : 0,
                 waterCurr: null,
-                waterRate: (last && last.waterRate) || tenant.waterRate || DEFAULT_WATER_RATE
+                waterRate: (last && last.waterRate) || tenant.waterRate || DEFAULT_WATER_RATE,
+                waterFixed: null,  // discounts apply to one month only
+                rentPaid: false
             };
         }
         // Unsaved edits are remembered per month, so switching months never loses typed readings.
@@ -1300,7 +1307,7 @@
         function applyState(t, s) {
             t._room = s.room; t._billTo = s.billTo; t._rent = s.rent;
             t._elecPrev = s.elecPrev; t._elecCurr = s.elecCurr; t._elecRate = s.elecRate;
-            t._waterPrev = s.waterPrev; t._waterCurr = s.waterCurr; t._waterRate = s.waterRate;
+            t._waterPrev = s.waterPrev; t._waterCurr = s.waterCurr; t._waterRate = s.waterRate; t._waterFixed = s.waterFixed; t._rentPaid = s.rentPaid;
         }
         function loadMonthForAll(monthKey, silent) {
             const [y,m] = monthKey.split('-').map(Number);
@@ -1325,12 +1332,14 @@
             const elecUnits = Math.max(0, elecCurr - elecPrev);
             const elecCost = roundUpElectricCost(elecUnits * elecRate);
             const waterUnits = Math.max(0, waterCurr - waterPrev);
-            const waterResult = getWaterBreakdown(waterUnits, waterRate);
+            const waterFixedOverride = t._waterFixed === null || t._waterFixed === undefined ? null : Math.max(0, Number(t._waterFixed) || 0);
+            const waterFixed = waterFixedOverride ?? WATER_MINIMUM_CHARGE;
+            const waterResult = getWaterBreakdown(waterUnits, waterRate, waterFixed);
             const waterCost = waterResult.total;
             return {
-                room: t._room || t.room || '', billTo: t._billTo || '', rent,
+                room: t._room || t.room || '', billTo: t._billTo || '', rent, rentPaid: !!t._rentPaid,
                 elecPrev, elecCurr, elecBlank, elecNeg: !elecBlank && elecCurr < elecPrev, elecRate, elecUnits, elecCost,
-                waterPrev, waterCurr, waterBlank, waterNeg: !waterBlank && waterCurr < waterPrev, waterRate, waterUnits, waterResult, waterCost,
+                waterPrev, waterCurr, waterBlank, waterNeg: !waterBlank && waterCurr < waterPrev, waterRate, waterUnits, waterResult, waterCost, waterFixed, waterFixedOverride,
                 utilities: elecCost + waterCost, total: rent + elecCost + waterCost
             };
         }
@@ -1372,7 +1381,8 @@
                 <td class="col-room room-cell"><input type="text" value="${escHtml(v.room)}" data-field="room" data-id="${id}" placeholder="e.g., 101" /></td>
                 <td class="col-name tenant-name-cell"><input type="text" value="${escHtml(t.name)}" data-field="name" data-id="${id}" placeholder="Tenant Name" /></td>
                 <td class="col-billto"><input type="text" value="${escHtml(v.billTo)}" data-field="billTo" data-id="${id}" placeholder="Company or Family Name" /></td>
-                <td class="col-rent"><input type="number" step="0.01" value="${v.rent}" data-field="rent" data-id="${id}" /></td>
+                <td class="col-rent"><input type="number" step="0.01" value="${v.rent}" data-field="rent" data-id="${id}" />
+                    <label class="usage-note" style="cursor:pointer;" title="Prints Already Paid beside the rent on this month's statement"><input type="checkbox" data-field="rentPaid" data-id="${id}" ${v.rentPaid ? 'checked' : ''} /> Already Paid</label></td>
                 <td class="col-elec-prev">
                     <div class="input-group-small">
                         <input type="number" step="1" value="${v.elecPrev}" data-field="elecPrev" data-id="${id}" placeholder="kWh" />
@@ -1389,7 +1399,9 @@
                     </div>
                 </td>
                 <td class="col-water-curr"><input type="number" step="1" value="${v.waterBlank ? '' : v.waterCurr}" data-field="waterCurr" data-id="${id}" placeholder="enter" class="${currClass(v.waterBlank, v.waterNeg)}" /></td>
-                <td class="col-water-rate"><input type="number" step="0.01" value="${v.waterRate}" data-field="waterRate" data-id="${id}" /></td>
+                <td class="col-water-rate"><input type="number" step="0.01" value="${v.waterRate}" data-field="waterRate" data-id="${id}" />
+                    <span class="usage-note">Fixed &#8369;</span>
+                    <input type="number" step="0.01" min="0" value="${v.waterFixedOverride ?? ''}" data-field="waterFixed" data-id="${id}" placeholder="${WATER_MINIMUM_CHARGE}" title="Water fixed charge for this tenant, this month only. Blank = normal charge." aria-label="Water fixed charge" /></td>
                 <td class="col-water-cost" style="text-align:center;">${waterCellHTML(v)}</td>
                 <td class="col-total" style="text-align:right;padding-right:8px;font-weight:800;">${formatCurrency(v.total)}</td>
                 <td class="col-actions" style="text-align:center;"><div class="row-actions"><div class="ra-line"><button class="btn btn-success btn-sm btn-receipt-row" onclick="openReceiptModal('${id}')" title="Utilities paid? Record payment & print acknowledgement receipt"><i class="fas fa-receipt"></i></button><button class="btn btn-primary btn-sm btn-receipt-row" onclick="openReceiptModal('${id}', null, 'rent')" title="Rent paid? Record payment & print acknowledgement receipt"><i class="fas fa-home"></i></button><button class="btn btn-danger btn-sm" onclick="removeTenant('${id}')" style="padding:0.12rem 0.35rem;font-size:0.6rem;"><i class="fas fa-trash"></i></button></div><span class="pay-slot">${payBadgesHTML(t.id, monthKey, v.utilities)}</span></div></td>
@@ -1498,9 +1510,9 @@
         }
 
         // ---------- Edit a field ----------
-        const FIELD_MAP = { room: '_room', name: 'name', billTo: '_billTo', rent: '_rent', elecPrev: '_elecPrev', elecCurr: '_elecCurr', elecRate: '_elecRate', waterPrev: '_waterPrev', waterCurr: '_waterCurr', waterRate: '_waterRate' };
-        const NUM_FIELDS = ['rent', 'elecPrev', 'elecCurr', 'elecRate', 'waterPrev', 'waterCurr', 'waterRate'];
-        const BLANKABLE_FIELDS = ['elecCurr', 'waterCurr'];
+        const FIELD_MAP = { room: '_room', name: 'name', billTo: '_billTo', rent: '_rent', elecPrev: '_elecPrev', elecCurr: '_elecCurr', elecRate: '_elecRate', waterPrev: '_waterPrev', waterCurr: '_waterCurr', waterRate: '_waterRate', waterFixed: '_waterFixed', rentPaid: '_rentPaid' };
+        const NUM_FIELDS = ['rent', 'elecPrev', 'elecCurr', 'elecRate', 'waterPrev', 'waterCurr', 'waterRate', 'waterFixed'];
+        const BLANKABLE_FIELDS = ['elecCurr', 'waterCurr', 'waterFixed'];
 
         function updateTenantField(tenantId, field, rawValue) {
             const tenant = tenants.find(t => t.id === tenantId);
@@ -1595,6 +1607,7 @@
                 monthKey,
                 monthDisplay: formatMonthDisplay(y,m),
                 rent,
+                rentPaid: rv.rentPaid,
                 elecPrev,
                 elecCurr,
                 elecRate,
@@ -1606,7 +1619,9 @@
                 waterUnits,
                 waterCost,
                 waterBreakdown: waterResult.breakdown,
-                waterMinimumCharge: WATER_MINIMUM_CHARGE,
+                waterMinimumCharge: rv.waterFixed,
+                waterStandardCharge: WATER_MINIMUM_CHARGE,
+                waterFixedOverride: rv.waterFixedOverride,
                 waterMinimumApplied: waterResult.minimumApplied,
                 waterExcessUnits: waterResult.excessUnits,
                 elecReadingMissing: rv.elecBlank,
@@ -1771,7 +1786,7 @@
                         ${showRent ? `
                         <tr class="rent-total-row">
                             <td style="font-size:1rem;color:#101a2e;"><strong>💰 RENT</strong> <span style="font-size:inherit;font-weight:500;color:#000;">— ${formatRentMonths(bill)}</span><br><span class="text-muted" style="font-size:0.65rem;">Due: ${bill.rentDueDate} (grace until ${bill.rentGracePeriodEnd})</span></td>
-                            <td style="text-align:right;font-size:1rem;color:#101a2e;"><strong>${formatCurrency(bill.rent)}</strong></td>
+                            <td style="text-align:right;font-size:1rem;color:#101a2e;">${bill.rentPaid ? '<span style="display:inline-block;margin-right:8px;padding:1px 8px;border:1.5px solid #1b7f4b;border-radius:10px;color:#1b7f4b;font-size:0.7rem;font-weight:700;white-space:nowrap;">Already Paid</span>' : ''}<strong>${formatCurrency(bill.rent)}</strong></td>
                         </tr>
                         ` : ''}
                         ${showUtilities ? `
@@ -1789,7 +1804,7 @@
                         ${showUtilities ? `
                         <p><strong>Meter Readings:</strong></p>
                         <p style="font-size:0.75rem;">Electricity: ${bill.elecPrev} → ${bill.elecCurr} (<span class="elec-unit">${bill.elecUnits.toFixed(1)} kWh</span> used) &nbsp;|&nbsp; Water: ${bill.waterPrev} → ${bill.waterCurr} (${bill.waterUnits.toFixed(1)} m³ used)</p>
-                        <p class="water-note" style="font-size:0.65rem;">Water billing: First 10 m³ = ${formatCurrency(bill.waterMinimumCharge ?? 300)} minimum</p>
+                        <p class="water-note" style="font-size:0.65rem;">Water billing: First 10 m³ = ${formatCurrency(bill.waterMinimumCharge ?? 300)} minimum${bill.waterMinimumCharge < bill.waterStandardCharge ? ` (discounted from ${formatCurrency(bill.waterStandardCharge)})` : ''}</p>
                         ` : ''}
                         
                         <div class="payment-note">
@@ -2763,12 +2778,12 @@
         // Table editing: one set of delegated listeners (rows are updated in place, so focus is never lost)
         tenantsBody.addEventListener('input', function(e) {
             const el = e.target.closest('[data-field]');
-            if (el) updateTenantField(el.dataset.id, el.dataset.field, el.value);
+            if (el) updateTenantField(el.dataset.id, el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
         });
         tenantsBody.addEventListener('change', function(e) {
             const el = e.target.closest('[data-field]');
             if (!el) return;
-            updateTenantField(el.dataset.id, el.dataset.field, el.value);
+            updateTenantField(el.dataset.id, el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
             if (['name', 'room'].includes(el.dataset.field)) refreshAdvanceRows();
         });
         tenantsBody.addEventListener('focusin', function(e) {
